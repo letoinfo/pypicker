@@ -20,7 +20,7 @@
 ### 方式一：一行命令（Windows PowerShell）
 
 ```powershell
-irm https://raw.githubusercontent.com/<owner>/pypicker/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/letoinfo/pypicker/main/install.ps1 | iex
 ```
 
 安装脚本会：
@@ -47,7 +47,7 @@ irm https://raw.githubusercontent.com/<owner>/pypicker/main/install.ps1 | iex
 例：装到 D 盘且不交互：
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/<owner>/pypicker/main/install.ps1))) `
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/letoinfo/pypicker/main/install.ps1))) `
   -InstallDir 'D:\DevTools\PyPicker' -Root 'D:\DevTools\PyPicker' -Cache 'D:\DevWorks\Caches\pypicker' -ConfigPath 'D:\DevWorks\PyPicker\config.json' -NoPrompt
 ```
 
@@ -58,7 +58,7 @@ irm https://raw.githubusercontent.com/<owner>/pypicker/main/install.ps1 | iex
 ### 方式三：从源码构建
 
 ```powershell
-git clone https://github.com/<owner>/pypicker
+git clone https://github.com/letoinfo/pypicker
 cd pypicker
 cargo build --release
 # 产物：target\release\pp.exe

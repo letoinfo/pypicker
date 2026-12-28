@@ -2,7 +2,7 @@
   PyPicker installer for Windows (PowerShell)
 
   Usage:
-    irm https://raw.githubusercontent.com/<owner>/pypicker/main/install.ps1 | iex
+    irm https://raw.githubusercontent.com/letoinfo/pypicker/main/install.ps1 | iex
 
   Parameters:
     -InstallDir    where pp.exe goes                 (default: %LOCALAPPDATA%\pypicker\bin)
@@ -24,7 +24,6 @@
 
   Notes:
     - Requires Windows 10 1803+ (PowerShell 5.1+ and built-in tar.exe).
-    - The repository owner placeholder `<owner>` must be replaced before release.
 #>
 param(
     [string]$InstallDir = '',
@@ -39,7 +38,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$Repo = '<owner>/pypicker'  # TODO: replace with the real GitHub owner before publishing
+$Repo = 'letoinfo/pypicker'
 $Asset = 'pypicker-x86_64-pc-windows-msvc.tar.gz'
 
 $defaultInstallDir = Join-Path $env:LOCALAPPDATA 'pypicker\bin'

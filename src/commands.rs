@@ -86,9 +86,8 @@ pub fn run(cli: Cli, lang: Lang) -> Result<()> {
     }
 }
 
-/// GitHub repo used by `pp up`. Placeholder until the project is published;
-/// override at runtime with PYPICKER_REPO=owner/repo.
-const UPDATE_REPO: &str = "<owner>/pypicker";
+/// GitHub repo used by `pp up`; override at runtime with PYPICKER_REPO=owner/repo.
+const UPDATE_REPO: &str = "letoinfo/pypicker";
 
 fn version_gt(a: &str, b: &str) -> bool {
     let ka = source::version_key(a.trim_start_matches('v'));
