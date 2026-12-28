@@ -1,1 +1,4 @@
 /target
+
+# user config (contains local paths/aliases)
+config.json
