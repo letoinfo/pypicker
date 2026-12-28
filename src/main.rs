@@ -11,7 +11,7 @@ fn main() {
     let cli = Cli::parse();
     let lang = i18n::detect_lang();
     if let Err(err) = commands::run(cli, lang) {
-        eprintln!("{}", i18n::error(lang, &err.to_string()));
+        eprintln!("{}", i18n::error(lang, &format!("{err:#}")));
         std::process::exit(1);
     }
 }
