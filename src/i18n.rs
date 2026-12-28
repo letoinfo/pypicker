@@ -62,8 +62,8 @@ pub fn error(lang: Lang, msg: &str) -> String {
 
 pub fn t(lang: Lang, key: &str) -> &'static str {
     match (lang, key) {
-        (Lang::ZhCn, "no_versions") => "尚未安装任何 Python 版本。使用 `pyp rel` 查看可安装版本。",
-        (Lang::EnUs, "no_versions") => "No Python versions installed. Run `pyp rel` to list available ones.",
+        (Lang::ZhCn, "no_versions") => "尚未安装任何 Python 版本。使用 `pp rel` 查看可安装版本。",
+        (Lang::EnUs, "no_versions") => "No Python versions installed. Run `pp rel` to list available ones.",
         (Lang::ZhCn, "not_implemented") => "该命令尚未实现（骨架阶段）。",
         (Lang::EnUs, "not_implemented") => "This command is not implemented yet (skeleton stage).",
         (Lang::ZhCn, "current_none") => "当前未设置系统默认版本（current 槽位为空）。",

@@ -7,23 +7,22 @@
   Options:
     -InstallDir   target directory            (default: %LOCALAPPDATA%\pypicker\bin)
     -Version      release tag or "latest"     (default: latest)
-    -NoAlias      do not create pp.exe
     -NoModifyPath do not touch the user PATH
+    -NoInit       skip the first-run `pp init` wizard
 
   The script:
-    1. Downloads pypicker-x86_64-pc-windows-msvc.zip from GitHub Releases.
-    2. Extracts pyp.exe (and pp.exe) into $InstallDir.
+    1. Downloads pypicker-x86_64-pc-windows-msvc.tar.gz from GitHub Releases.
+    2. Extracts pp.exe into $InstallDir (uses Windows built-in tar.exe).
     3. Adds $InstallDir to the user PATH (unless -NoModifyPath).
-    4. Runs `pyp init` for the first-run configuration (skip with -NoInit).
+    4. Runs `pp init` for the first-run configuration (skip with -NoInit).
 
   Notes:
-    - Requires Windows 10+ (PowerShell 5.1+).
+    - Requires Windows 10 1803+ (PowerShell 5.1+ and built-in tar.exe).
     - The repository owner placeholder `<owner>` must be replaced before release.
 #>
 param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'pypicker\bin'),
     [string]$Version = 'latest',
-    [switch]$NoAlias,
     [switch]$NoModifyPath,
     [switch]$NoInit
 )
@@ -31,7 +30,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Repo = '<owner>/pypicker'  # TODO: replace with the real GitHub owner before publishing
-$Asset = 'pypicker-x86_64-pc-windows-msvc.zip'
+$Asset = 'pypicker-x86_64-pc-windows-msvc.tar.gz'
 
 if ($Version -eq 'latest') {
     $ApiUrl = "https://api.github.com/repos/$Repo/releases/latest"
@@ -48,13 +47,13 @@ if ($Version -eq 'latest') {
 }
 
 Write-Host "Downloading $Asset ($Version) ..."
-$tmpZip = Join-Path $env:TEMP "pypicker-$Version.zip"
-Invoke-WebRequest -Uri $DownloadUrl -OutFile $tmpZip -Headers @{ 'User-Agent' = 'pypicker-installer' }
+$tmpArchive = Join-Path $env:TEMP "pypicker-$Version.tar.gz"
+Invoke-WebRequest -Uri $DownloadUrl -OutFile $tmpArchive -Headers @{ 'User-Agent' = 'pypicker-installer' }
 
 if ($ExpectedSha) {
-    $actual = (Get-FileHash -LiteralPath $tmpZip -Algorithm SHA256).Hash.ToLowerInvariant()
+    $actual = (Get-FileHash -LiteralPath $tmpArchive -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actual -ne $ExpectedSha.ToLowerInvariant()) {
-        Remove-Item -LiteralPath $tmpZip -Force
+        Remove-Item -LiteralPath $tmpArchive -Force
         throw "SHA256 mismatch: expected $ExpectedSha, got $actual"
     }
     Write-Host 'SHA256 verified'
@@ -63,15 +62,13 @@ if ($ExpectedSha) {
 if (-not (Test-Path -LiteralPath $InstallDir)) {
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 }
-Expand-Archive -LiteralPath $tmpZip -DestinationPath $InstallDir -Force
-Remove-Item -LiteralPath $tmpZip -Force
+& tar.exe -xzf $tmpArchive -C $InstallDir
+if ($LASTEXITCODE -ne 0) { throw "tar.exe failed with exit code $LASTEXITCODE" }
+Remove-Item -LiteralPath $tmpArchive -Force
 
-$pyp = Join-Path $InstallDir 'pyp.exe'
-if (-not (Test-Path -LiteralPath $pyp)) { throw "pyp.exe not found in archive" }
-if (-not $NoAlias) {
-    Copy-Item -LiteralPath $pyp -Destination (Join-Path $InstallDir 'pp.exe') -Force
-}
-Write-Host "Installed: $pyp"
+$pp = Join-Path $InstallDir 'pp.exe'
+if (-not (Test-Path -LiteralPath $pp)) { throw "pp.exe not found in archive" }
+Write-Host "Installed: $pp"
 
 if (-not $NoModifyPath) {
     $userPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
@@ -85,8 +82,8 @@ if (-not $NoModifyPath) {
 }
 
 if (-not $NoInit) {
-    & $pyp init
+    & $pp init
 }
 
 Write-Host ''
-Write-Host 'Done. Open a new terminal and run: pyp rel'
+Write-Host 'Done. Open a new terminal and run: pp rel'

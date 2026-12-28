@@ -82,11 +82,184 @@ pub fn run(cli: Cli, lang: Lang) -> Result<()> {
             mirror: mirror_opt,
             yes,
         } => cmd_init(&cfg, lang, root, cache, lang_opt, mirror_opt, yes),
-        Command::Up => {
-            println!("{}", i18n::t(lang, "not_implemented"));
-            Ok(())
+        Command::Up => cmd_up(&cfg, lang, proxy.as_deref()),
+    }
+}
+
+/// GitHub repo used by `pp up`. Placeholder until the project is published;
+/// override at runtime with PYPICKER_REPO=owner/repo.
+const UPDATE_REPO: &str = "<owner>/pypicker";
+
+fn version_gt(a: &str, b: &str) -> bool {
+    let ka = source::version_key(a.trim_start_matches('v'));
+    let kb = source::version_key(b.trim_start_matches('v'));
+    ka > kb
+}
+
+fn cmd_up(cfg: &Config, lang: Lang, proxy: Option<&str>) -> Result<()> {
+    let current = env!("CARGO_PKG_VERSION");
+    let repo = std::env::var("PYPICKER_REPO")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| UPDATE_REPO.to_string());
+    if repo.contains('<') {
+        bail!(
+            "update repo is not configured yet (set PYPICKER_REPO=owner/repo or replace UPDATE_REPO in source)"
+        );
+    }
+
+    if lang == Lang::ZhCn {
+        println!("当前版本 {current}，检查更新 ...");
+    } else {
+        println!("Current version {current}, checking for updates ...");
+    }
+
+    let agent = source::agent(proxy);
+    let api = format!("https://api.github.com/repos/{repo}/releases/latest");
+    let resp = agent
+        .get(&api)
+        .set("User-Agent", "pypicker")
+        .set("Accept", "application/vnd.github+json")
+        .call()
+        .with_context(|| format!("failed to query {api}"))?;
+    let json: serde_json::Value = serde_json::from_str(&resp.into_string()?)?;
+    let tag = json
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let latest = tag.trim_start_matches('v').to_string();
+    if latest.is_empty() {
+        bail!("unexpected GitHub response: no tag_name");
+    }
+    if !version_gt(&latest, current) {
+        if lang == Lang::ZhCn {
+            println!("已是最新版本 {current}");
+        } else {
+            println!("Already up to date ({current})");
+        }
+        return Ok(());
+    }
+
+    let triple = source::current_triple()?;
+    let asset_name = format!("pypicker-{triple}.tar.gz");
+    let empty = Vec::new();
+    let assets = json
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .unwrap_or(&empty);
+    let found = assets
+        .iter()
+        .find(|a| a.get("name").and_then(|n| n.as_str()) == Some(asset_name.as_str()))
+        .ok_or_else(|| anyhow!("asset {asset_name} not found in release {tag}"))?;
+    let url = found
+        .get("browser_download_url")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let size = found.get("size").and_then(|v| v.as_u64()).unwrap_or(0);
+    let sha256 = found
+        .get("digest")
+        .and_then(|v| v.as_str())
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .map(str::to_string);
+
+    std::fs::create_dir_all(&cfg.cache)?;
+    let archive = cfg.cache.join(&asset_name);
+    let asset = Asset {
+        name: asset_name.clone(),
+        size,
+        url,
+        sha256,
+    };
+    if lang == Lang::ZhCn {
+        println!("下载 {asset_name} ({}) ...", mb(size));
+    } else {
+        println!("Downloading {asset_name} ({}) ...", mb(size));
+    }
+    download_asset(&asset, &archive, proxy)?;
+
+    if let Some(sha) = &asset.sha256 {
+        let got = sha256_file(&archive)?;
+        if !got.eq_ignore_ascii_case(sha) {
+            bail!("SHA256 mismatch: expected {sha}, got {got}");
         }
     }
+
+    let new_exe = extract_update_exe(&archive, &cfg.cache)?;
+    replace_self(&new_exe)?;
+    let _ = std::fs::remove_dir_all(cfg.cache.join(".update"));
+
+    if lang == Lang::ZhCn {
+        println!("已更新到 {latest}（下次运行生效）");
+    } else {
+        println!("Updated to {latest} (takes effect on next run)");
+    }
+    Ok(())
+}
+
+fn extract_update_exe(archive: &Path, cache_dir: &Path) -> Result<PathBuf> {
+    let tmp = cache_dir.join(".update");
+    if tmp.exists() {
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+    std::fs::create_dir_all(&tmp)?;
+    let file = File::open(archive)?;
+    let decoder = flate2::read::GzDecoder::new(BufReader::new(file));
+    let mut tar = tar::Archive::new(decoder);
+    tar.unpack(&tmp)
+        .with_context(|| format!("failed to extract {}", archive.display()))?;
+
+    let exe_name = if cfg!(windows) { "pp.exe" } else { "pp" };
+    fn find(dir: &Path, name: &str) -> Option<PathBuf> {
+        if let Ok(rd) = std::fs::read_dir(dir) {
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_file() && e.file_name().to_string_lossy() == name {
+                    return Some(p);
+                }
+                if p.is_dir() {
+                    if let Some(f) = find(&p, name) {
+                        return Some(f);
+                    }
+                }
+            }
+        }
+        None
+    }
+    find(&tmp, exe_name).ok_or_else(|| anyhow!("{exe_name} not found in update archive"))
+}
+
+/// Replace the running executable with the freshly downloaded one.
+/// On Windows the running exe is renamed to `pp.old` first, then the new exe
+/// is copied into place (takes effect on next launch).
+fn replace_self(new_exe: &Path) -> Result<()> {
+    let cur = std::env::current_exe().context("cannot locate current executable")?;
+    #[cfg(windows)]
+    {
+        let old = cur.with_extension("old");
+        if old.exists() {
+            let _ = std::fs::remove_file(&old);
+        }
+        std::fs::rename(&cur, &old)
+            .with_context(|| format!("failed to move {}", cur.display()))?;
+        if let Err(e) = std::fs::copy(new_exe, &cur) {
+            let _ = std::fs::rename(&old, &cur);
+            return Err(e).with_context(|| format!("failed to write {}", cur.display()));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::copy(new_exe, &cur)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perm = std::fs::metadata(&cur)?.permissions();
+            perm.set_mode(0o755);
+            std::fs::set_permissions(&cur, perm)?;
+        }
+    }
+    Ok(())
 }
 
 fn prompt(lang: Lang, zh: &str, en: &str, default: &str) -> Result<String> {

@@ -7,7 +7,7 @@ use clap::{Parser, Subcommand};
 // resolved before clap parses arguments (see commands::run).
 #[derive(Parser, Debug)]
 #[command(
-    name = "pyp",
+    name = "pp",
     version,
     about = "PyPicker - 轻量 Python 版本管理器 / lightweight Python version manager"
 )]
