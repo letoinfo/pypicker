@@ -24,6 +24,9 @@
 
   Notes:
     - Requires Windows 10 1803+ (PowerShell 5.1+ and built-in tar.exe).
+    - Kept ASCII-only on purpose: Windows PowerShell 5.1 reads BOM-less files with
+      the ANSI code page, so non-ASCII text here would break `powershell -File`.
+      Chinese documentation lives in README.md.
 #>
 param(
     [string]$InstallDir = '',
@@ -54,20 +57,20 @@ if ([string]::IsNullOrWhiteSpace($ConfigPath)) { $ConfigPath = $defaultConfig }
 $interactive = (-not $NoPrompt) -and (-not [Console]::IsInputRedirected)
 if ($interactive) {
     Write-Host ''
-    Write-Host 'PyPicker 安装位置设置（直接回车使用默认值）'
-    Write-Host '  程序本体 InstallDir；版本库/系统环境/current 在 Root；下载缓存在 Cache；配置写 ConfigPath。'
-    Write-Host '  非默认的 Root / Cache / ConfigPath 会写入用户环境变量 PYPICKER_ROOT / PYPICKER_CACHE / PYPICKER_CONFIG。'
+    Write-Host 'PyPicker install locations (press Enter to accept defaults)'
+    Write-Host '  pp.exe -> InstallDir; versions/envs/current -> Root; downloads -> Cache; config -> ConfigPath.'
+    Write-Host '  Non-default Root / Cache / ConfigPath are saved as user env vars PYPICKER_ROOT / PYPICKER_CACHE / PYPICKER_CONFIG.'
     Write-Host ''
-    $ans = Read-Host "程序安装目录 InstallDir [$defaultInstallDir]"
+    $ans = Read-Host "InstallDir (pp.exe) [$defaultInstallDir]"
     if (-not [string]::IsNullOrWhiteSpace($ans)) { $InstallDir = $ans.Trim() }
 
-    $ans = Read-Host "版本库根目录 Root（versions/envs/current）[$InstallDir]"
+    $ans = Read-Host "Root (versions/envs/current) [$InstallDir]"
     if (-not [string]::IsNullOrWhiteSpace($ans)) { $Root = $ans.Trim() } else { $Root = $InstallDir }
 
-    $ans = Read-Host "下载缓存目录 Cache [$defaultCache]"
+    $ans = Read-Host "Cache (downloads) [$defaultCache]"
     if (-not [string]::IsNullOrWhiteSpace($ans)) { $Cache = $ans.Trim() } else { $Cache = $defaultCache }
 
-    $ans = Read-Host "配置文件 ConfigPath [$defaultConfig]"
+    $ans = Read-Host "ConfigPath (config.json) [$defaultConfig]"
     if (-not [string]::IsNullOrWhiteSpace($ans)) { $ConfigPath = $ans.Trim() } else { $ConfigPath = $defaultConfig }
 }
 
@@ -153,18 +156,18 @@ if (-not $NoInit) {
 
 # Summary
 Write-Host ''
-Write-Host '--- PyPicker 安装完成 / Installed ---'
-Write-Host "  程序          : $pp"
-Write-Host "  版本库 root   : $Root"
-Write-Host "  系统环境 envs : $(Join-Path $Root 'envs')（pp ins 后生成）"
-Write-Host "  current 槽位  : $(Join-Path $Root 'current')（pp use 后生成）"
-Write-Host "  下载缓存      : $Cache"
-Write-Host "  配置文件      : $ConfigPath"
-if (-not $NoModifyPath) { Write-Host "  PATH          : $InstallDir（用户 PATH）" }
+Write-Host '--- PyPicker installed ---'
+Write-Host "  pp.exe       : $pp"
+Write-Host "  root         : $Root"
+Write-Host "  envs         : $(Join-Path $Root 'envs') (created by 'pp ins')"
+Write-Host "  current      : $(Join-Path $Root 'current') (created by 'pp use')"
+Write-Host "  cache        : $Cache"
+Write-Host "  config       : $ConfigPath"
+if (-not $NoModifyPath) { Write-Host "  PATH         : $InstallDir (user PATH)" }
 if ($envWritten.Count -gt 0) {
-    Write-Host "  用户环境变量  : $($envWritten -join ' ; ')"
+    Write-Host "  user env     : $($envWritten -join ' ; ')"
 } else {
-    Write-Host '  用户环境变量  : 未设置（全部使用默认位置）'
+    Write-Host '  user env     : none (all default locations)'
 }
 Write-Host ''
-Write-Host '下一步 / Next: 新开终端后运行 pp rel → pp ins 3.15.3 → pp use 3.15.3'
+Write-Host 'Next: open a new terminal and run: pp rel -> pp ins 3.15.3 -> pp use 3.15.3'
