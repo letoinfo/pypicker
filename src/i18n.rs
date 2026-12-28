@@ -2,13 +2,20 @@
 ///
 /// Language resolution order:
 ///   1. PYPICKER_LANG environment variable ("zh-CN" / "en-US")
-///   2. LANG / LC_ALL on Unix
-///   3. Default: zh-CN on Windows with Chinese UI (TODO: call
-///      GetUserDefaultUILanguage via windows-rs), en-US otherwise.
+///   2. config.json `lang` field (applied in commands::run)
+///   3. LANG / LC_ALL on Unix
+///   4. Windows UI language via GetUserDefaultUILanguage (zh -> zh-CN)
+///   5. Fallback: en-US
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
     ZhCn,
     EnUs,
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetUserDefaultUILanguage() -> u16;
 }
 
 pub fn detect_lang() -> Lang {
@@ -22,7 +29,16 @@ pub fn detect_lang() -> Lang {
             }
         }
     }
-    // TODO: query GetUserDefaultUILanguage on Windows for a real default.
+    #[cfg(windows)]
+    {
+        // LANGID low 10 bits = primary language id; 0x04 = LANG_CHINESE.
+        let langid = unsafe { GetUserDefaultUILanguage() };
+        if (langid & 0x3FF) == 0x04 {
+            return Lang::ZhCn;
+        }
+        return Lang::EnUs;
+    }
+    #[cfg(not(windows))]
     Lang::EnUs
 }
 

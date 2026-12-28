@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow, bail};
 use std::fs::File;
-use std::io::{BufReader, Read, Write};
-use std::path::Path;
+use std::io::{BufReader, IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::cli::{Cli, Command};
@@ -10,8 +10,32 @@ use crate::i18n::{self, Lang};
 use crate::source::{self, Asset, DistVersion};
 use crate::sys;
 
+/// Resolve user-defined aliases from config.json before clap parses argv.
+/// Supports single-word aliases and multi-word replacements (e.g. "快装": "ins 3.15").
+pub fn apply_aliases(mut args: Vec<String>) -> Vec<String> {
+    if args.len() >= 2 && !args[1].starts_with('-') {
+        if let Ok(cfg) = Config::load() {
+            if let Some(mapped) = cfg.aliases.get(&args[1]) {
+                let parts: Vec<String> = mapped.split_whitespace().map(str::to_string).collect();
+                if !parts.is_empty() {
+                    let rest: Vec<String> = args.drain(2..).collect();
+                    args.truncate(1);
+                    args.extend(parts);
+                    args.extend(rest);
+                }
+            }
+        }
+    }
+    args
+}
+
 pub fn run(cli: Cli, lang: Lang) -> Result<()> {
-    let cfg = Config::load()?;
+    let mut cfg = Config::load()?;
+    let lang = cfg
+        .lang
+        .as_deref()
+        .and_then(i18n::parse_lang)
+        .unwrap_or(lang);
     let mirror = cli
         .mirror
         .clone()
@@ -29,6 +53,16 @@ pub fn run(cli: Cli, lang: Lang) -> Result<()> {
         return Ok(());
     };
 
+    // First-run guide: only when config.json does not exist yet and stdin is a
+    // terminal (never blocks scripts / CI). `pyp init` skips the guide.
+    if !matches!(cmd, Command::Init { .. })
+        && !Config::path().exists()
+        && std::io::stdin().is_terminal()
+    {
+        first_run_prompt(lang)?;
+        cfg = Config::load()?;
+    }
+
     match cmd {
         Command::List => cmd_list(&cfg, lang),
         Command::Rel => cmd_rel(&cfg, lang, mirror.as_deref(), proxy.as_deref()),
@@ -41,11 +75,190 @@ pub fn run(cli: Cli, lang: Lang) -> Result<()> {
         Command::Doc => cmd_doc(&cfg, lang),
         Command::Use { version } => cmd_use(&cfg, lang, &version),
         Command::Off => cmd_off(&cfg, lang),
+        Command::Init {
+            root,
+            cache,
+            lang: lang_opt,
+            mirror: mirror_opt,
+            yes,
+        } => cmd_init(&cfg, lang, root, cache, lang_opt, mirror_opt, yes),
         Command::Up => {
             println!("{}", i18n::t(lang, "not_implemented"));
             Ok(())
         }
     }
+}
+
+fn prompt(lang: Lang, zh: &str, en: &str, default: &str) -> Result<String> {
+    let label = match lang {
+        Lang::ZhCn => zh,
+        Lang::EnUs => en,
+    };
+    print!("{label} [{default}]: ");
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    let n = std::io::stdin().read_line(&mut line)?;
+    if n == 0 {
+        return Ok(default.to_string());
+    }
+    let t = line.trim();
+    Ok(if t.is_empty() {
+        default.to_string()
+    } else {
+        t.to_string()
+    })
+}
+
+fn interactive_init(lang: Lang, base: &Config) -> Result<Config> {
+    let mut cfg = base.clone();
+    let root = prompt(
+        lang,
+        "版本根目录",
+        "Root dir",
+        &cfg.root.to_string_lossy(),
+    )?;
+    cfg.root = PathBuf::from(root);
+    let cache = prompt(
+        lang,
+        "下载缓存目录",
+        "Cache dir",
+        &cfg.cache.to_string_lossy(),
+    )?;
+    cfg.cache = PathBuf::from(cache);
+
+    let lang_def = cfg.lang.clone().unwrap_or_else(|| "auto".to_string());
+    let l = prompt(
+        lang,
+        "界面语言 (zh-CN/en-US/auto)",
+        "Language (zh-CN/en-US/auto)",
+        &lang_def,
+    )?;
+    cfg.lang = match l.to_ascii_lowercase().as_str() {
+        "auto" => None,
+        "zh" | "zh-cn" | "zh_cn" => Some("zh-CN".to_string()),
+        "en" | "en-us" | "en_us" => Some("en-US".to_string()),
+        _ => {
+            eprintln!("无效语言 `{l}`，使用 auto / invalid language, using auto");
+            None
+        }
+    };
+
+    let mirror_def = cfg.mirror.clone().unwrap_or_else(|| "github".to_string());
+    let m = prompt(
+        lang,
+        "下载源 (github/npmmirror)",
+        "Mirror (github/npmmirror)",
+        &mirror_def,
+    )?;
+    cfg.mirror = match m.to_ascii_lowercase().as_str() {
+        "github" => None,
+        "npmmirror" => Some("npmmirror".to_string()),
+        _ => {
+            eprintln!("无效下载源 `{m}`，使用 github / invalid mirror, using github");
+            None
+        }
+    };
+
+    cfg.save()?;
+    match lang {
+        Lang::ZhCn => println!("配置已写入: {}", Config::path().display()),
+        Lang::EnUs => println!("Config written: {}", Config::path().display()),
+    }
+    Ok(cfg)
+}
+
+fn first_run_prompt(lang: Lang) -> Result<()> {
+    let q = match lang {
+        Lang::ZhCn => "检测到首次使用：尚未设定下载、版本与缓存位置。是否现在进行设置？[Y/n] ",
+        Lang::EnUs => {
+            "First run: download, version and cache locations are not configured. Configure now? [Y/n] "
+        }
+    };
+    print!("{q}");
+    std::io::stdout().flush()?;
+    let mut line = String::new();
+    let n = std::io::stdin().read_line(&mut line)?;
+    let ans = line.trim().to_ascii_lowercase();
+    let yes = n == 0 || ans.is_empty() || matches!(ans.as_str(), "y" | "yes" | "是");
+    if yes {
+        let base = Config::default();
+        interactive_init(lang, &base)?;
+    } else {
+        // Record the skip so the guide is not repeated on every run.
+        Config::default().save()?;
+        match lang {
+            Lang::ZhCn => println!("已跳过，将使用默认路径（可随时运行 `pyp init` 修改）。"),
+            Lang::EnUs => println!("Skipped; defaults will be used (run `pyp init` anytime)."),
+        }
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cmd_init(
+    cfg: &Config,
+    lang: Lang,
+    root: Option<String>,
+    cache: Option<String>,
+    lang_opt: Option<String>,
+    mirror_opt: Option<String>,
+    yes: bool,
+) -> Result<()> {
+    let mut base = cfg.clone();
+    if let Some(r) = root {
+        base.root = PathBuf::from(r);
+    }
+    if let Some(c) = cache {
+        base.cache = PathBuf::from(c);
+    }
+    if let Some(l) = lang_opt {
+        base.lang = match l.to_ascii_lowercase().as_str() {
+            "auto" => None,
+            "zh" | "zh-cn" | "zh_cn" => Some("zh-CN".to_string()),
+            "en" | "en-us" | "en_us" => Some("en-US".to_string()),
+            _ => bail!("invalid --lang value: {l} (expected zh-CN / en-US / auto)"),
+        };
+    }
+    if let Some(m) = mirror_opt {
+        base.mirror = match m.to_ascii_lowercase().as_str() {
+            "github" => None,
+            "npmmirror" => Some("npmmirror".to_string()),
+            _ => bail!("invalid --mirror value: {m} (expected github / npmmirror)"),
+        };
+    }
+    #[cfg(windows)]
+    {
+        base.root = PathBuf::from(base.root.to_string_lossy().replace('/', "\\"));
+        base.cache = PathBuf::from(base.cache.to_string_lossy().replace('/', "\\"));
+    }
+
+    let final_cfg = if yes {
+        base.save()?;
+        match lang {
+            Lang::ZhCn => println!("配置已写入: {}", Config::path().display()),
+            Lang::EnUs => println!("Config written: {}", Config::path().display()),
+        }
+        base
+    } else {
+        interactive_init(lang, &base)?
+    };
+
+    match lang {
+        Lang::ZhCn => println!("当前配置:"),
+        Lang::EnUs => println!("Current config:"),
+    }
+    println!("  config: {}", Config::path().display());
+    println!("  root  : {}", final_cfg.root.display());
+    println!("  cache : {}", final_cfg.cache.display());
+    println!(
+        "  lang  : {}",
+        final_cfg.lang.clone().unwrap_or_else(|| "auto".into())
+    );
+    println!(
+        "  mirror: {}",
+        final_cfg.mirror.clone().unwrap_or_else(|| "github".into())
+    );
+    Ok(())
 }
 
 fn installed_versions(cfg: &Config) -> Vec<String> {

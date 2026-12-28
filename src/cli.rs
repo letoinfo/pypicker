@@ -77,4 +77,24 @@ pub enum Command {
     /// 自更新
     #[command(alias = "update", alias = "更新")]
     Up,
+
+    /// 初始化配置（交互式，或加 --yes 非交互）
+    #[command(alias = "初始化")]
+    Init {
+        /// 版本根目录（versions / envs / current 所在）
+        #[arg(long)]
+        root: Option<String>,
+        /// 下载缓存目录
+        #[arg(long)]
+        cache: Option<String>,
+        /// 界面语言：zh-CN / en-US / auto
+        #[arg(long)]
+        lang: Option<String>,
+        /// 下载源：github / npmmirror
+        #[arg(long)]
+        mirror: Option<String>,
+        /// 非交互：直接用默认值/参数写入，不提问
+        #[arg(long)]
+        yes: bool,
+    },
 }
