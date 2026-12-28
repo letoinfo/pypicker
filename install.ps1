@@ -2,7 +2,7 @@
   PyPicker installer for Windows (PowerShell)
 
   Usage:
-    irm https://raw.githubusercontent.com/letosoft/pypicker/main/install.ps1 | iex
+    irm https://raw.githubusercontent.com/letoinfo/pypicker/main/install.ps1 | iex
 
   Parameters:
     -InstallDir    where pp.exe goes                 (default: %LOCALAPPDATA%\pypicker\bin)
@@ -38,7 +38,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$Repo = 'letosoft/pypicker'
+$Repo = 'letoinfo/pypicker'
 $Asset = 'pypicker-x86_64-pc-windows-msvc.tar.gz'
 
 $defaultInstallDir = Join-Path $env:LOCALAPPDATA 'pypicker\bin'

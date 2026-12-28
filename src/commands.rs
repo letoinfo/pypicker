@@ -87,7 +87,7 @@ pub fn run(cli: Cli, lang: Lang) -> Result<()> {
 }
 
 /// GitHub repo used by `pp up`; override at runtime with PYPICKER_REPO=owner/repo.
-const UPDATE_REPO: &str = "letosoft/pypicker";
+const UPDATE_REPO: &str = "letoinfo/pypicker";
 
 fn version_gt(a: &str, b: &str) -> bool {
     let ka = source::version_key(a.trim_start_matches('v'));
