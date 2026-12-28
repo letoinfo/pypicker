@@ -64,6 +64,7 @@ impl Config {
     }
 
     /// Load config.json if present, otherwise return defaults.
+    /// Environment variables PYPICKER_ROOT / PYPICKER_CACHE override the file.
     pub fn load() -> Result<Self> {
         let path = Self::path();
         let mut cfg = if !path.exists() {
@@ -74,6 +75,17 @@ impl Config {
             serde_json::from_str(&text)
                 .with_context(|| format!("failed to parse config: {}", path.display()))?
         };
+        // Environment variables take precedence over config.json.
+        if let Some(p) = std::env::var_os("PYPICKER_ROOT") {
+            if !p.is_empty() {
+                cfg.root = PathBuf::from(p);
+            }
+        }
+        if let Some(p) = std::env::var_os("PYPICKER_CACHE") {
+            if !p.is_empty() {
+                cfg.cache = PathBuf::from(p);
+            }
+        }
         // On Windows keep backslash paths so junction targets and PATH entries
         // look consistent regardless of how the root was supplied.
         #[cfg(windows)]

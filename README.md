@@ -23,7 +23,33 @@
 irm https://raw.githubusercontent.com/<owner>/pypicker/main/install.ps1 | iex
 ```
 
-支持参数：`-InstallDir <dir>`、`-Version <tag|latest>`、`-NoModifyPath`、`-NoInit`。
+安装脚本会：
+
+1. 在交互终端里**逐个询问安装位置**（直接回车用默认值）：程序安装目录 `InstallDir`、版本库根目录 `Root`、下载缓存 `Cache`、配置文件 `ConfigPath`；
+2. 从 GitHub Releases 下载 `pypicker-x86_64-pc-windows-msvc.tar.gz` 到 `%TEMP%`，校验 SHA256，用系统 `tar.exe` 解压出 `pp.exe` 到 `InstallDir`，然后删除临时包；
+3. 把 `InstallDir` 加入用户 `PATH`；
+4. 非默认的 `Root` / `Cache` / `ConfigPath` 写入**用户环境变量** `PYPICKER_ROOT` / `PYPICKER_CACHE` / `PYPICKER_CONFIG`（默认位置不写变量）；
+5. 运行 `pp init --yes` 生成配置文件，并打印所有位置的摘要。
+
+参数（非交互/脚本场景）：
+
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `-InstallDir <dir>` | `%LOCALAPPDATA%\pypicker\bin` | `pp.exe` 放置目录（同时加入用户 PATH） |
+| `-Root <dir>` | 同 `InstallDir` | 版本库根目录（`versions` / `envs` / `current`） |
+| `-Cache <dir>` | `%LOCALAPPDATA%\pypicker\cache` | 下载缓存目录 |
+| `-ConfigPath <file>` | `%APPDATA%\pypicker\config.json` | 配置文件路径 |
+| `-Version <tag\|latest>` | `latest` | 安装的发布版本 |
+| `-NoPrompt` | — | 不询问位置，直接用默认值/参数（CI、脚本用） |
+| `-NoModifyPath` | — | 不修改用户 PATH |
+| `-NoInit` | — | 跳过 `pp init` |
+
+例：装到 D 盘且不交互：
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/<owner>/pypicker/main/install.ps1))) `
+  -InstallDir 'D:\DevTools\PyPicker' -Root 'D:\DevTools\PyPicker' -Cache 'D:\DevWorks\Caches\pypicker' -ConfigPath 'D:\DevWorks\PyPicker\config.json' -NoPrompt
+```
 
 ### 方式二：手动解压
 
@@ -37,6 +63,22 @@ cd pypicker
 cargo build --release
 # 产物：target\release\pp.exe
 ```
+
+### 安装后各文件位置（路径总览）
+
+| 内容 | 默认位置 | 覆盖方式（优先级：环境变量 > config.json） |
+|---|---|---|
+| 程序本体 | `%LOCALAPPDATA%\pypicker\bin\pp.exe` | `install.ps1 -InstallDir`（安装时选择） |
+| 版本库根目录 `root` | `pp.exe` 所在目录 | `PYPICKER_ROOT` 或 `config.json` 的 `root` |
+| 解释器（不可变） | `<root>\versions\<版本>\` | 跟随 `root` |
+| 系统环境（venv） | `<root>\envs\<版本>\` | 跟随 `root` |
+| 当前默认槽位 | `<root>\current`（junction） | 跟随 `root` |
+| 下载缓存 | `%LOCALAPPDATA%\pypicker\cache\` | `PYPICKER_CACHE` 或 `config.json` 的 `cache` |
+| 配置文件 | `%APPDATA%\pypicker\config.json` | `PYPICKER_CONFIG` 环境变量（仅环境变量） |
+| 用户 PATH | `<InstallDir>`（安装时加入） | 安装时 `-NoModifyPath` 可跳过 |
+| IDE 识别 | `HKCU\Software\Python\PyPicker\<tag>` | `pp ins` / `pp uni` 自动维护 |
+
+安装过程中的临时文件：`%TEMP%\pypicker-<tag>.tar.gz`（解压后删除）。`pp ins` 的下载归档保留在缓存目录（原始文件名如 `cpython-3.15.3+20261215-x86_64-pc-windows-msvc-install_only_stripped.tar.gz`），`pp uni <版本> --purge` 可一并删除。
 
 ## 快速开始
 
@@ -112,17 +154,19 @@ pp ins 3.15.3 --mirror npmmirror --proxy http://127.0.0.1:7897
 | `mirror` | `github`（默认）或 `npmmirror` |
 | `aliases` | 自定义命令别名（支持多词替换，如 `"快装": "ins 3.15"`） |
 
-环境变量（优先级高于配置文件）：
+环境变量（**优先级高于 config.json**；`install.ps1` 安装时选择的非默认位置会自动写入对应用户变量）：
 
-| 变量 | 说明 |
-|---|---|
-| `PYPICKER_CONFIG` | 配置文件路径 |
-| `PYPICKER_ROOT` | 版本库根目录 |
-| `PYPICKER_CACHE` | 下载缓存目录 |
-| `PYPICKER_LANG` | 界面语言 |
-| `PYPICKER_MIRROR` | 下载源 |
-| `PYPICKER_PROXY` | HTTP 代理 |
-| `PYPICKER_REPO` | `pp up` 的 GitHub 仓库（`owner/repo`） |
+| 变量 | 默认值 | 对应 config.json 字段 | 说明 |
+|---|---|---|---|
+| `PYPICKER_CONFIG` | `%APPDATA%\pypicker\config.json` | —（仅环境变量） | 配置文件路径本身 |
+| `PYPICKER_ROOT` | `pp.exe` 所在目录 | `root` | 版本库根目录（`versions` / `envs` / `current`） |
+| `PYPICKER_CACHE` | `%LOCALAPPDATA%\pypicker\cache` | `cache` | 下载缓存目录 |
+| `PYPICKER_LANG` | 自动（系统语言） | `lang` | 界面语言：`zh-CN` / `en-US` |
+| `PYPICKER_MIRROR` | `github` | `mirror` | 下载源：`github` / `npmmirror` |
+| `PYPICKER_PROXY` | 无 | —（仅环境变量） | HTTP 代理，如 `http://127.0.0.1:7897` |
+| `PYPICKER_REPO` | 源码内置仓库 | —（仅环境变量） | `pp up` 自更新的 GitHub 仓库（`owner/repo`） |
+
+临时覆盖（不改配置）：命令行参数 `--mirror` / `--proxy` 优先级最高，如 `pp ins 3.15.3 --mirror npmmirror`。
 
 ## 与 PyCharm / IDE
 
