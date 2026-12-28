@@ -8,6 +8,7 @@ use crate::cli::{Cli, Command};
 use crate::config::Config;
 use crate::i18n::{self, Lang};
 use crate::source::{self, Asset, DistVersion};
+use crate::sys;
 
 pub fn run(cli: Cli, lang: Lang) -> Result<()> {
     let cfg = Config::load()?;
@@ -38,7 +39,9 @@ pub fn run(cli: Cli, lang: Lang) -> Result<()> {
         Command::Cfg => cmd_cfg(&cfg, lang),
         Command::Cur => cmd_cur(&cfg, lang),
         Command::Doc => cmd_doc(&cfg, lang),
-        Command::Use { .. } | Command::Off | Command::Up => {
+        Command::Use { version } => cmd_use(&cfg, lang, &version),
+        Command::Off => cmd_off(&cfg, lang),
+        Command::Up => {
             println!("{}", i18n::t(lang, "not_implemented"));
             Ok(())
         }
@@ -63,15 +66,32 @@ fn installed_versions(cfg: &Config) -> Vec<String> {
     out
 }
 
+fn current_version(cfg: &Config) -> Option<String> {
+    let link = cfg.current_link();
+    std::fs::read_link(&link)
+        .ok()
+        .and_then(|t| t.file_name().and_then(|n| n.to_str()).map(|s| s.to_string()))
+}
+
 fn cmd_list(cfg: &Config, lang: Lang) -> Result<()> {
     let versions = installed_versions(cfg);
     if versions.is_empty() {
         println!("{}", i18n::t(lang, "no_versions"));
         return Ok(());
     }
+    let current = current_version(cfg);
     println!("{} ({}):", i18n::t(lang, "installed_versions"), versions.len());
     for v in versions {
-        println!("  {v}");
+        let mark = if current.as_deref() == Some(v.as_str()) {
+            if lang == Lang::ZhCn {
+                "  [当前]"
+            } else {
+                "  [current]"
+            }
+        } else {
+            ""
+        };
+        println!("  {v}{mark}");
     }
     Ok(())
 }
@@ -196,6 +216,43 @@ fn cmd_ins(
             }
         }
     }
+
+    // Scheme B: create the per-version system environment and register PEP 514
+    // so the IDE (PyCharm etc.) can discover this version right after install.
+    let env_dir = cfg.envs_dir().join(&dv.version);
+    if !env_dir.is_dir() {
+        match create_venv(&target, &env_dir) {
+            Ok(()) => {
+                if lang == Lang::ZhCn {
+                    println!("已创建系统环境: {}", env_dir.display());
+                } else {
+                    println!("Created system env: {}", env_dir.display());
+                }
+            }
+            Err(e) => {
+                if lang == Lang::ZhCn {
+                    eprintln!(
+                        "警告: 创建系统环境失败（{e}），可稍后执行 `pyp use {}` 重试",
+                        dv.version
+                    );
+                } else {
+                    eprintln!(
+                        "warn: failed to create system env ({e}); run `pyp use {}` later",
+                        dv.version
+                    );
+                }
+            }
+        }
+    }
+    if env_dir.is_dir() {
+        if let Err(e) = sys::register_pep514(&dv.version, &env_dir) {
+            if lang == Lang::ZhCn {
+                eprintln!("警告: 写入 PEP 514 注册表失败: {e}");
+            } else {
+                eprintln!("warn: PEP 514 registry update failed: {e}");
+            }
+        }
+    }
     Ok(())
 }
 
@@ -229,25 +286,160 @@ fn cmd_uni(cfg: &Config, lang: Lang, version: &str, purge: bool) -> Result<()> {
         }
     }
     if env_dir.is_dir() {
-        if purge {
-            std::fs::remove_dir_all(&env_dir)
-                .with_context(|| format!("failed to remove {}", env_dir.display()))?;
-            if lang == Lang::ZhCn {
-                println!("已删除系统环境 {}", env_dir.display());
-            } else {
-                println!("Removed system env {}", env_dir.display());
-            }
-        } else if lang == Lang::ZhCn {
-            println!(
-                "提示: 系统环境 {} 仍保留（使用 `--purge` 一并删除）",
-                env_dir.display()
-            );
+        std::fs::remove_dir_all(&env_dir)
+            .with_context(|| format!("failed to remove {}", env_dir.display()))?;
+        if lang == Lang::ZhCn {
+            println!("已删除系统环境 {}", env_dir.display());
         } else {
-            println!(
-                "Note: system env {} kept (use `--purge` to remove it too)",
-                env_dir.display()
-            );
+            println!("Removed system env {}", env_dir.display());
         }
+    }
+    let _ = sys::unregister_pep514(version);
+
+    if purge && cfg.cache.is_dir() {
+        if let Ok(rd) = std::fs::read_dir(&cfg.cache) {
+            let prefix = format!("cpython-{version}+");
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if name.starts_with(&prefix) && name.ends_with(".tar.gz") {
+                    let _ = std::fs::remove_file(e.path());
+                    if lang == Lang::ZhCn {
+                        println!("已删除缓存: {name}");
+                    } else {
+                        println!("Removed cache: {name}");
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn resolve_installed(installed: &[String], arg: &str) -> Result<String> {
+    if installed.iter().any(|v| v == arg) {
+        return Ok(arg.to_string());
+    }
+    let prefix = format!("{arg}.");
+    installed
+        .iter()
+        .filter(|v| v.starts_with(&prefix))
+        .max_by(|a, b| source::version_key(a).cmp(&source::version_key(b)))
+        .cloned()
+        .ok_or_else(|| {
+            anyhow!(
+                "version {arg} is not installed (installed: {})",
+                if installed.is_empty() {
+                    "none".to_string()
+                } else {
+                    installed.join(", ")
+                }
+            )
+        })
+}
+
+/// Create a venv from `ver_dir` (the immutable interpreter) at `env_dir`.
+fn create_venv(ver_dir: &Path, env_dir: &Path) -> Result<()> {
+    let py = if cfg!(windows) {
+        ver_dir.join("python.exe")
+    } else {
+        ver_dir.join("bin").join("python3")
+    };
+    if !py.is_file() {
+        bail!("interpreter not found: {}", py.display());
+    }
+    if let Some(parent) = env_dir.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let status = std::process::Command::new(&py)
+        .args(["-m", "venv"])
+        .arg(env_dir)
+        .status()
+        .with_context(|| format!("failed to run {}", py.display()))?;
+    if !status.success() {
+        bail!("venv creation failed with {status}");
+    }
+    Ok(())
+}
+
+fn cmd_use(cfg: &Config, lang: Lang, version_arg: &str) -> Result<()> {
+    let installed = installed_versions(cfg);
+    let version = resolve_installed(&installed, version_arg)?;
+    let ver_dir = cfg.versions_dir().join(&version);
+    let env_dir = cfg.envs_dir().join(&version);
+
+    if !env_dir.is_dir() {
+        if lang == Lang::ZhCn {
+            println!("创建系统环境 {} ...", env_dir.display());
+        } else {
+            println!("Creating system env {} ...", env_dir.display());
+        }
+        create_venv(&ver_dir, &env_dir)?;
+    }
+
+    if let Err(e) = sys::register_pep514(&version, &env_dir) {
+        eprintln!("warn: PEP 514 registry update failed: {e}");
+    }
+
+    let link = cfg.current_link();
+    if std::fs::symlink_metadata(&link).is_ok() {
+        sys::remove_dir_link(&link)?;
+    }
+    sys::create_dir_link(&link, &env_dir)?;
+
+    let scripts_name = if cfg!(windows) { "Scripts" } else { "bin" };
+    let entries = vec![
+        link.to_string_lossy().to_string(),
+        link.join(scripts_name).to_string_lossy().to_string(),
+    ];
+    let path_changed = sys::ensure_user_path_entries(&entries)?;
+
+    if lang == Lang::ZhCn {
+        println!("已切换系统默认为 {version}");
+        println!("  current -> {}", env_dir.display());
+        println!(
+            "  用户 PATH: {}（{}）",
+            entries.join(" ; "),
+            if path_changed { "已添加" } else { "已存在" }
+        );
+        println!("  新开终端后生效");
+    } else {
+        println!("System default switched to {version}");
+        println!("  current -> {}", env_dir.display());
+        println!(
+            "  user PATH: {} ({})",
+            entries.join(" ; "),
+            if path_changed { "added" } else { "already present" }
+        );
+        println!("  Open a new terminal to take effect");
+    }
+    Ok(())
+}
+
+fn cmd_off(cfg: &Config, lang: Lang) -> Result<()> {
+    let link = cfg.current_link();
+    let had_link = std::fs::symlink_metadata(&link).is_ok();
+    if had_link {
+        sys::remove_dir_link(&link)?;
+    }
+    let scripts_name = if cfg!(windows) { "Scripts" } else { "bin" };
+    let entries = vec![
+        link.to_string_lossy().to_string(),
+        link.join(scripts_name).to_string_lossy().to_string(),
+    ];
+    let path_changed = sys::remove_user_path_entries(&entries)?;
+
+    if lang == Lang::ZhCn {
+        if !had_link && !path_changed {
+            println!("当前未设置系统默认，无需取消。");
+        } else {
+            println!("已取消系统默认（移除 current 链接与用户 PATH 条目；版本库与系统环境均保留）");
+            println!("  新开终端后生效");
+        }
+    } else if !had_link && !path_changed {
+        println!("No system default is set; nothing to do.");
+    } else {
+        println!("System default cleared (current link and user PATH entries removed; versions and envs kept)");
+        println!("  Open a new terminal to take effect");
     }
     Ok(())
 }
@@ -296,10 +488,37 @@ fn cmd_doc(cfg: &Config, _lang: Lang) -> Result<()> {
     println!("PyPicker doctor");
     println!("  root exists: {}", cfg.root.is_dir());
     println!("  cache exists: {}", cfg.cache.is_dir());
-    println!(
-        "  current set: {}",
-        std::fs::symlink_metadata(cfg.current_link()).is_ok()
-    );
+    let link = cfg.current_link();
+    match std::fs::read_link(&link) {
+        Ok(t) => println!("  current -> {}", t.display()),
+        Err(_) => println!("  current set: false"),
+    }
+    let scripts_name = if cfg!(windows) { "Scripts" } else { "bin" };
+    let entries = [
+        link.to_string_lossy().to_ascii_lowercase(),
+        link.join(scripts_name)
+            .to_string_lossy()
+            .to_ascii_lowercase(),
+    ];
+    let user_path = sys::read_user_path().unwrap_or_default().to_ascii_lowercase();
+    let parts: Vec<&str> = user_path.split(';').collect();
+    for e in &entries {
+        let hit = parts.iter().any(|p| {
+            p.trim()
+                .trim_end_matches(['\\', '/'])
+                .eq_ignore_ascii_case(e.trim_end_matches(['\\', '/']))
+        });
+        println!("  user PATH has {e}: {hit}");
+    }
+    println!("  versions: {}", installed_versions(cfg).len());
+    let envs = std::fs::read_dir(cfg.envs_dir())
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+                .count()
+        })
+        .unwrap_or(0);
+    println!("  envs: {envs}");
     if let Some(path_var) = std::env::var_os("PATH") {
         let on_path = std::env::split_paths(&path_var).any(|p| Path::new(&p).exists());
         println!("  PATH readable: {on_path}");
