@@ -12,6 +12,14 @@ use clap::{Parser, Subcommand};
     about = "PyPicker - 轻量 Python 版本管理器 / lightweight Python version manager"
 )]
 pub struct Cli {
+    /// 数据源/下载镜像: github（默认）或 npmmirror
+    #[arg(long, global = true)]
+    pub mirror: Option<String>,
+
+    /// HTTP 代理，例如 http://127.0.0.1:7897（也可用环境变量 PYPICKER_PROXY）
+    #[arg(long, global = true)]
+    pub proxy: Option<String>,
+
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -29,7 +37,7 @@ pub enum Command {
     /// 安装指定版本
     #[command(alias = "i", alias = "install", alias = "安装")]
     Ins {
-        /// 版本号，例如 3.15.3
+        /// 版本号，例如 3.15.3（或 3.15 选最新补丁）
         version: String,
     },
 
@@ -38,6 +46,9 @@ pub enum Command {
     Uni {
         /// 版本号，例如 3.15.3
         version: String,
+        /// 同时删除该版本的系统环境 envs\<版本>
+        #[arg(long)]
+        purge: bool,
     },
 
     /// 设为系统默认版本

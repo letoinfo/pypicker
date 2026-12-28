@@ -2,6 +2,7 @@ mod cli;
 mod commands;
 mod config;
 mod i18n;
+mod source;
 
 use clap::Parser;
 use cli::Cli;

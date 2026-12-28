@@ -24,6 +24,10 @@ pub struct Config {
     #[serde(default)]
     pub lang: Option<String>,
 
+    /// Download source: "github" (default) or "npmmirror".
+    #[serde(default)]
+    pub mirror: Option<String>,
+
     /// User-defined command aliases: alias -> canonical command.
     #[serde(default)]
     pub aliases: BTreeMap<String, String>,
@@ -35,6 +39,7 @@ impl Default for Config {
             root: default_root(),
             cache: default_cache(),
             lang: None,
+            mirror: None,
             aliases: BTreeMap::new(),
         }
     }
