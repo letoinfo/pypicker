@@ -149,7 +149,9 @@ pub fn ensure_user_path_entries(entries: &[String]) -> Result<bool> {
     for e in entries {
         let norm = normalize_path(e);
         if !parts.iter().any(|p| normalize_path(p) == norm) {
-            parts.push(e.clone());
+            // Store backslash-separated paths in PATH; forward slashes break
+            // some tools' PATH lookups on Windows.
+            parts.push(e.replace('/', "\\"));
             changed = true;
         }
     }

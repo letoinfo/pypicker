@@ -66,13 +66,21 @@ impl Config {
     /// Load config.json if present, otherwise return defaults.
     pub fn load() -> Result<Self> {
         let path = Self::path();
-        if !path.exists() {
-            return Ok(Self::default());
+        let mut cfg = if !path.exists() {
+            Self::default()
+        } else {
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("failed to read config: {}", path.display()))?;
+            serde_json::from_str(&text)
+                .with_context(|| format!("failed to parse config: {}", path.display()))?
+        };
+        // On Windows keep backslash paths so junction targets and PATH entries
+        // look consistent regardless of how the root was supplied.
+        #[cfg(windows)]
+        {
+            cfg.root = PathBuf::from(cfg.root.to_string_lossy().replace('/', "\\"));
+            cfg.cache = PathBuf::from(cfg.cache.to_string_lossy().replace('/', "\\"));
         }
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("failed to read config: {}", path.display()))?;
-        let cfg: Config = serde_json::from_str(&text)
-            .with_context(|| format!("failed to parse config: {}", path.display()))?;
         Ok(cfg)
     }
 
